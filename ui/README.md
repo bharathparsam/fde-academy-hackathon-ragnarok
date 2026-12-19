@@ -1,6 +1,10 @@
 # LaneSure Claims Desk
 
-A local test UI for the LaneSure Claims Assistant. The browser sends the current question, test identity, and conversation ID to `POST /api/ask`. Next.js forwards that JSON to FastAPI's `POST /ask` and returns its response. A new chat or identity change starts a fresh conversation.
+A test UI for the LaneSure Claims Assistant. The browser sends the current question, test identity, and conversation ID to `POST /api/ask`. Next.js forwards that JSON to FastAPI's `POST /ask` and returns its response. A new chat or identity change starts a fresh conversation.
+
+**History** reopens conversations saved for the selected test identity in this browser. The latest saved chat reopens on reload. The backend keeps follow-up context in memory per instance, so reopening a transcript restores its messages even if a restarted backend needs the claim number again.
+
+**View request trace** shows a browser-generated request ID, HTTP status, round-trip time, response outcome, and source count. These details use the existing Cloud Run response and are saved alongside the reply in this browser.
 
 ## Use the Cloud Run API
 

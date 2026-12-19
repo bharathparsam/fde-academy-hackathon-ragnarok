@@ -62,11 +62,13 @@ button:disabled { cursor: default; }
 }
 .new-chat:hover { background: #dce8ff; }
 
-.identity { display: grid; gap: 8px; margin-top: auto; }
-.identity label { color: var(--muted); font-size: 12px; font-weight: 650; }
+.chat-history, .identity { display: grid; gap: 8px; min-width: 0; }
+.identity { margin-top: auto; }
+.chat-history label, .identity label { color: var(--muted); font-size: 12px; font-weight: 650; }
+.chat-history p { margin: 0; color: var(--muted); font-size: 12px; }
 .select-wrap { position: relative; }
 .select-wrap svg { position: absolute; top: 13px; right: 10px; pointer-events: none; color: var(--muted); }
-.identity select {
+.select-wrap select {
   appearance: none;
   width: 100%;
   min-height: 42px;
@@ -76,6 +78,7 @@ button:disabled { cursor: default; }
   background: var(--surface);
   color: var(--ink);
   font-size: 14px;
+  text-overflow: ellipsis;
 }
 .identity-id { color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; }
 
@@ -141,6 +144,11 @@ button:disabled { cursor: default; }
 .sources { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .sources h2 { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ink); font-size: 13px; }
 .sources ul { margin: 5px 0 0; padding-left: 20px; }
+.request-details { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; white-space: normal; }
+.request-details summary { width: fit-content; cursor: pointer; color: var(--accent-dark); font-weight: 650; }
+.request-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 10px 0; }
+.request-details dt { color: var(--muted); }
+.request-details dd { margin: 0; }
 .error { color: #a12c35; }
 
 .composer-area { padding: 12px 0 24px; }
@@ -190,6 +198,8 @@ button:disabled { cursor: default; }
   .brand-mark { width: 36px; height: 36px; }
   .new-chat { padding: 0 10px; }
   .identity { grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+  .chat-history { grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+  .chat-history p { grid-column: 1 / -1; }
   .topbar { display: none; }
   .welcome, .messages, .composer-area { width: calc(100% - 32px); }
   .welcome { padding: 20px 0; }

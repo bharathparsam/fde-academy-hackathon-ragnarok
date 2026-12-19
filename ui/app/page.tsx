@@ -21,7 +21,10 @@ import {
   ShieldCheck,
   Square,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { conversationHistory, readConversations, type SavedConversation } from "./history";
+import { RequestDetails, type RequestTrace } from "./request-details";
 
 const identities = [
   { role: "claims_executive", id: "ST-003", label: "Claims executive" },
@@ -60,8 +63,25 @@ function isAskResponse(data: unknown): data is AskResponse {
 
 export default function ClaimsDesk() {
   const [identityIndex, setIdentityIndex] = useState(0);
-  const [chatNumber, setChatNumber] = useState(0);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [savedChats, setSavedChats] = useState<SavedConversation[]>([]);
+  const [historyUnavailable, setHistoryUnavailable] = useState(false);
+  const onStorageError = useCallback(() => setHistoryUnavailable(true), []);
   const identity = identities[identityIndex];
+  const history = savedChats.filter((chat) => chat.identityId === identity.id);
+  const selectedChat = history.find((chat) => chat.id === conversationId);
+
+  useEffect(() => {
+    const saved = readConversations();
+    const latest = saved.find((chat) => identities.some(({ id }) => id === chat.identityId));
+    setSavedChats(saved);
+    setIdentityIndex(latest ? identities.findIndex(({ id }) => id === latest.identityId) : 0);
+    setConversationId(latest?.id ?? crypto.randomUUID());
+
+    const refresh = () => setSavedChats(readConversations());
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, []);
 
   return (
     <div className="desk">
@@ -70,13 +90,27 @@ export default function ClaimsDesk() {
           <span className="brand-mark"><ShieldCheck size={23} aria-hidden="true" /></span>
           <div><strong>LaneSure</strong><span>Claims desk</span></div>
         </div>
-        <button type="button" className="new-chat" onClick={() => setChatNumber((number) => number + 1)}>
+        <button type="button" className="new-chat" onClick={() => setConversationId(crypto.randomUUID())}>
           <Plus size={18} aria-hidden="true" /> New chat
         </button>
+        <div className="chat-history">
+          <label htmlFor="saved-chat">History</label>
+          <div className="select-wrap">
+            <select id="saved-chat" value={selectedChat?.id ?? ""} onChange={(event) => setConversationId(event.target.value)}>
+              <option value="" disabled>{history.length ? "Select a conversation" : "No saved conversations"}</option>
+              {history.map((chat) => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
+            </select>
+            <ChevronDown size={16} aria-hidden="true" />
+          </div>
+          {historyUnavailable && <p role="status">This browser could not save the chat history.</p>}
+        </div>
         <div className="identity">
           <label htmlFor="test-role">Test identity</label>
           <div className="select-wrap">
-            <select id="test-role" value={identityIndex} onChange={(event) => setIdentityIndex(Number(event.target.value))}>
+            <select id="test-role" value={identityIndex} onChange={(event) => {
+              setIdentityIndex(Number(event.target.value));
+              setConversationId(crypto.randomUUID());
+            }}>
               {identities.map(({ id, label }, index) => <option key={id} value={index}>{label}</option>)}
             </select>
             <ChevronDown size={16} aria-hidden="true" />
@@ -84,27 +118,42 @@ export default function ClaimsDesk() {
           <span className="identity-id">{identity.id}</span>
         </div>
       </aside>
-      <ClaimsChat key={identity.id + "-" + chatNumber} identity={identity} />
+      {conversationId && <ClaimsChat
+        key={conversationId}
+        identity={identity}
+        conversationId={conversationId}
+        onHistorySaved={setSavedChats}
+        onStorageError={onStorageError}
+      />}
     </div>
   );
 }
 
-function ClaimsChat({ identity }: { identity: Identity }) {
-  const conversationId = useRef<string | null>(null);
+function ClaimsChat({ identity, conversationId, onHistorySaved, onStorageError }: {
+  identity: Identity;
+  conversationId: string;
+  onHistorySaved: (conversations: SavedConversation[]) => void;
+  onStorageError: () => void;
+}) {
+  const history = useMemo(
+    () => conversationHistory(conversationId, identity.id, onHistorySaved, onStorageError),
+    [conversationId, identity.id, onHistorySaved, onStorageError],
+  );
   const adapter = useMemo<ChatModelAdapter>(() => ({
     async run({ messages, abortSignal }) {
       const latest = messages.findLast((message) => message.role === "user");
       const question = latest?.content.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();
       if (!question) throw new Error("Enter a question.");
 
-      conversationId.current ??= crypto.randomUUID();
+      const requestId = crypto.randomUUID();
+      const started = performance.now();
       const response = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question,
           user: { id: identity.id, role: identity.role },
-          conversation_id: conversationId.current,
+          conversation_id: conversationId,
         }),
         signal: abortSignal,
       });
@@ -114,13 +163,20 @@ function ClaimsChat({ identity }: { identity: Identity }) {
       }
       if (!isAskResponse(data)) throw new Error("The claims API returned an unexpected response.");
 
+      const requestTrace: RequestTrace = {
+        id: requestId,
+        status: response.status,
+        elapsedMs: Math.round(performance.now() - started),
+        outcome: data.refused ? "Declined" : data.value === "not_found" ? "No result" : "Response received",
+        sourceCount: new Set(data.sources).size,
+      };
       return {
         content: [{ type: "text", text: data.answer }],
-        metadata: { custom: { result: data } },
+        metadata: { custom: { result: data, requestTrace } },
       };
     },
-  }), [identity]);
-  const runtime = useLocalRuntime(adapter);
+  }), [identity, conversationId]);
+  const runtime = useLocalRuntime(adapter, { adapters: { history } });
   const prompts = identity.role === "customer" ? customerExamples : examples;
 
   return (
@@ -173,6 +229,7 @@ function UserMessage() {
 function AssistantMessage() {
   const status = useAuiState((state) => state.message.status);
   const result = useAuiState((state) => state.message.metadata.custom.result);
+  const requestTrace = useAuiState((state) => state.message.metadata.custom.requestTrace) as RequestTrace | undefined;
   const answer = isAskResponse(result) ? result : null;
   const value = answer?.value;
 
@@ -196,6 +253,7 @@ function AssistantMessage() {
             <ul>{[...new Set(answer.sources)].map((source) => <li key={source}>{source}</li>)}</ul>
           </section>
         )}
+        {requestTrace && <RequestDetails trace={requestTrace} />}
       </div>
     </MessagePrimitive.Root>
   );
