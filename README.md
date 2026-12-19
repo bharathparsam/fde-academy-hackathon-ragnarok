@@ -9,7 +9,9 @@ names the clause behind each answer, and declines what it must.
 
 ## Architecture
 
-A **controlled LangGraph agent** with **Google Gemini Flash** (free tier) as the only LLM.
+A **controlled LangGraph agent** with **Google Gemini Flash** by default. Set
+`LLM_PRIMARY=openrouter` and the `FALLBACK_*` settings to use OpenRouter, or add
+`XAI_API_KEY` to enable an optional Grok fallback.
 The model is boxed in: it parses the question and writes the final prose, nothing more.
 Routing, authorization, SQL, arithmetic, PII masking, provenance and grounding are deterministic
 Python — so the four scoring rules (right value within ₹1, right source, nothing private, correct
@@ -40,6 +42,10 @@ Per request: **≤ 2 Gemini calls** (parse + compose). See `DECISIONS.md`.
 > layer. The **ingestion pipeline** (OCR/ASR/embedding that fills `KnowledgeStore`) is stubbed —
 > `StubKnowledgeStore` returns no clauses, so document questions answer `not_found` until it is
 > built. The claims DB and rules engine are fully wired.
+
+## Claims desk UI
+
+See [ui/README.md](ui/README.md) to run the assistant-ui chat and test it against `POST /ask` with the bundled data.
 
 ## Run locally
 ```bash

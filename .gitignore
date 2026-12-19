@@ -9,6 +9,9 @@ venv/
 .venv/
 *.egg-info/
 
+# Node dependencies
+node_modules/
+
 # Local clutter
 *.log
 .DS_Store

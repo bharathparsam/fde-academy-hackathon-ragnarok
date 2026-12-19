@@ -1,15 +1,4 @@
-"""Gemini Flash integration.
-
-Design goals (see DECISIONS.md):
-  * Two tiers, both temperature 0 for determinism:
-      - lite  (gemini-2.5-flash-lite): cheap, high-RPD -> planner / routing
-      - flash (gemini-2.5-flash):      stronger        -> final answer compose
-  * Structured output everywhere, so the model cannot break the JSON contract.
-  * Optional OpenAI-compatible fallback (Groq / OpenRouter) via .with_fallbacks(),
-    enabled only when FALLBACK_* env vars are set. On judging night a 429 with no
-    fallback is zero points.
-  * Per /ask budget: <= 2 Gemini calls (parse + compose). Everything else is code.
-"""
+"""Structured model calls for planning and composing, with provider fallback."""
 from __future__ import annotations
 
 import os
@@ -32,39 +21,46 @@ def _gemini(model: str) -> BaseChatModel:
     )
 
 
-def _openrouter() -> BaseChatModel | None:
-    """OpenAI-compatible OpenRouter client, or None when not configured."""
-    base = os.environ.get("FALLBACK_BASE_URL")
-    model = os.environ.get("FALLBACK_MODEL")
-    key = os.environ.get("FALLBACK_API_KEY")
+def _compatible_model(base: str | None, model: str | None, key: str | None):
     if not (base and model and key):
         return None
     from langchain_openai import ChatOpenAI
 
-    return ChatOpenAI(base_url=base, model=model, api_key=key, temperature=0, timeout=60)
-
-
-def _primary_secondary(model_id: str) -> tuple[BaseChatModel | None, BaseChatModel | None]:
-    """Return (primary, secondary) per LLM_PRIMARY ("gemini" default, or "openrouter").
-    The other provider becomes the fallback when it is configured."""
-    prefer_or = os.environ.get("LLM_PRIMARY", "gemini").strip().lower() == "openrouter"
-    openrouter = _openrouter()
-    gemini = _gemini(model_id) if os.environ.get("GOOGLE_API_KEY") else None
-    if prefer_or and openrouter is not None:
-        return openrouter, gemini
-    return (gemini or openrouter), (openrouter if gemini is not None else None)
+    return ChatOpenAI(
+        base_url=base, model=model, api_key=key, temperature=0, timeout=60, max_retries=0
+    )
 
 
 def _structured_with_fallback(model_id: str, schema: Type[BaseModel]):
-    """Return a runnable that emits `schema`, from the preferred provider, backed by the
-    other provider when it is configured."""
-    primary, secondary = _primary_secondary(model_id)
-    if primary is None:
-        raise RuntimeError("No LLM provider configured: set GOOGLE_API_KEY or FALLBACK_*.")
-    prim = primary.with_structured_output(schema)
-    if secondary is not None:
-        return prim.with_fallbacks([secondary.with_structured_output(schema)])
-    return prim
+    compatible = _compatible_model(
+        os.environ.get("FALLBACK_BASE_URL"),
+        os.environ.get("FALLBACK_MODEL"),
+        os.environ.get("FALLBACK_API_KEY"),
+    )
+    grok = _compatible_model(
+        os.environ.get("XAI_BASE_URL", "https://api.grok.com/v1"),
+        os.environ.get("XAI_MODEL", "grok-4.7"),
+        os.environ.get("XAI_API_KEY"),
+    )
+    gemini = _gemini(model_id) if os.environ.get("GOOGLE_API_KEY") else None
+    prefer_openrouter = os.environ.get("LLM_PRIMARY", "gemini").strip().lower() == "openrouter"
+    models = (compatible, grok, gemini) if prefer_openrouter else (gemini, compatible, grok)
+
+    runnables = []
+    for model in models:
+        if model is None:
+            continue
+        if model is compatible and compatible.model_name.startswith("google/gemma-4"):
+            # The free Gemma endpoint supports tool calling. Validate its output locally.
+            structured = model.with_structured_output(schema, method="function_calling")
+        else:
+            structured = model.with_structured_output(schema)
+        runnables.append(structured | schema.model_validate)
+
+    if not runnables:
+        raise RuntimeError("No model configured. Set GOOGLE_API_KEY, FALLBACK_*, or XAI_API_KEY.")
+    primary, *fallbacks = runnables
+    return primary.with_fallbacks(fallbacks) if fallbacks else primary
 
 
 def lite_structured(schema: Type[BaseModel]):
